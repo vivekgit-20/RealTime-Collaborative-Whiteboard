@@ -3,6 +3,18 @@ import { socket } from "./socket";
 
 const DEFAULT_ROOM = "lobby";
 
+// Pencil and eraser both follow the pointer; the other tools draw shapes.
+const isFreehand = (tool) => tool === "pencil" || tool === "eraser";
+
+// The eraser removes pixels (revealing the white canvas) and is wider than the pencil.
+function applyStrokeStyle(ctx, stroke) {
+  const erasing = stroke.tool === "eraser";
+  ctx.globalCompositeOperation = erasing ? "destination-out" : "source-over";
+  ctx.strokeStyle = erasing ? "black" : stroke.color;
+  ctx.lineWidth = erasing ? stroke.brushSize * 4 : stroke.brushSize;
+  ctx.lineJoin = "round";
+}
+
 function App() {
   const [color, setColor] = useState("black");
   const [brushSize, setBrushSize] = useState(4);
@@ -36,12 +48,11 @@ function App() {
     const ctx = ctxRef.current;
     if (!ctx || stroke.points.length < 2) return;
 
-    ctx.strokeStyle = stroke.color;
-    ctx.lineWidth = stroke.brushSize;
+    applyStrokeStyle(ctx, stroke);
 
     const strokeTool = stroke.tool || "pencil";
 
-    if (strokeTool === "pencil") {
+    if (isFreehand(strokeTool)) {
       ctx.beginPath();
       ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
       stroke.points.slice(1).forEach(({ x, y }) => {
@@ -109,8 +120,7 @@ function App() {
     const previousPoint = points[points.length - 2];
     const currentPoint = points[points.length - 1];
 
-    ctx.strokeStyle = stroke.color;
-    ctx.lineWidth = stroke.brushSize;
+    applyStrokeStyle(ctx, stroke);
     ctx.beginPath();
     ctx.moveTo(previousPoint.x, previousPoint.y);
     ctx.lineTo(currentPoint.x, currentPoint.y);
@@ -174,7 +184,7 @@ function App() {
       if (!stroke) return;
 
       const strokeTool = stroke.tool || "pencil";
-      if (strokeTool === "pencil") {
+      if (isFreehand(strokeTool)) {
         stroke.points.push({ x, y });
         drawStrokeSegment(stroke);
       } else {
@@ -199,14 +209,16 @@ function App() {
     socket.on("beginPath", handleBeginPath);
     socket.on("draw", handleDraw);
     socket.on("endStroke", handleEndStroke);
+    socket.on("clearBoard", resetHistory);
 
     // 3 Cleanup
     return () => {
       socket.off("beginPath", handleBeginPath);
       socket.off("draw", handleDraw);
       socket.off("endStroke", handleEndStroke);
+      socket.off("clearBoard", resetHistory);
     };
-  }, [drawStrokeSegment, recordCompletedStroke, redrawCanvas]);
+  }, [drawStrokeSegment, recordCompletedStroke, redrawCanvas, resetHistory]);
 
   useEffect(() => {
     function handleJoinedRoom(joinedRoomId) {
@@ -268,7 +280,7 @@ function App() {
 
     const { offsetX, offsetY } = e.nativeEvent;
 
-    if (stroke.tool === "pencil") {
+    if (isFreehand(stroke.tool)) {
       stroke.points.push({ x: offsetX, y: offsetY });
       drawStrokeSegment(stroke);
     } else {
@@ -323,6 +335,13 @@ function App() {
     strokeHistoryRef.current.push(stroke);
     redrawCanvas();
     setHistoryVersion((version) => version + 1);
+  };
+
+  const clearAll = () => {
+    if (!window.confirm("Clear the board for everyone in this room?")) return;
+
+    resetHistory();
+    socket.emit("clearBoard");
   };
 
   const joinRoom = (e) => {
@@ -402,10 +421,20 @@ function App() {
           style={{
             borderColor: tool === "arrow" ? "#646cff" : "transparent",
             boxShadow: tool === "arrow" ? "0 0 0 2px #646cff" : "none",
-            marginRight: "12px"
+            marginRight: "4px"
           }}
         >
           Arrow
+        </button>
+        <button
+          onClick={() => setTool("eraser")}
+          style={{
+            borderColor: tool === "eraser" ? "#646cff" : "transparent",
+            boxShadow: tool === "eraser" ? "0 0 0 2px #646cff" : "none",
+            marginRight: "12px"
+          }}
+        >
+          Eraser
         </button>
 
         <select value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))}>
@@ -431,6 +460,9 @@ function App() {
           style={{ marginLeft: "6px" }}
         >
           Redo
+        </button>
+        <button type="button" onClick={clearAll} style={{ marginLeft: "12px" }}>
+          Clear All
         </button>
       </div>
 
